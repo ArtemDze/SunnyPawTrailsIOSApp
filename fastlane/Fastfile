@@ -1,0 +1,259 @@
+# fastlane/Fastfile
+default_platform :ios
+platform :ios do
+  desc "Fetching or creating certificates in Apple Developer"
+
+  desc "Removing old certificates and profiles"
+  lane :remove_certs do
+    api_key = app_store_connect_api_key(
+      key_id: ENV['API_KEY_ID'],
+      issuer_id: ENV['API_ISSUER_ID'],
+      key_filepath: ENV['API_KEY_FILEPATH']
+    )
+
+    match_nuke(
+      type: "appstore",
+      git_url: "https://#{ENV['MATCH_GIT_TOKEN']}@github.com/0xTec/Distiller",
+      git_branch: ENV['PROJ_SCHEME'],
+      git_full_name: "onyxdistiller",
+      git_user_email: "distiller@onyxtech.site",
+      app_identifier: ENV['BASE_BUNDLE'],
+      profile_name: ENV['MAIN_TARGET'],
+      output_path: 'fastlane/provision',
+      readonly: false,
+      skip_confirmation: true,
+      api_key: api_key
+    )
+  end
+
+  lane :manage_provision do
+    api_key = app_store_connect_api_key(
+      key_id: ENV['API_KEY_ID'],
+      issuer_id: ENV['API_ISSUER_ID'],
+      key_filepath: ENV['API_KEY_FILEPATH']
+    )
+    # Отримання або створення профілів для App Store (розповсюдження)
+    match(
+      type: "appstore",
+      git_url: "https://#{ENV['MATCH_GIT_TOKEN']}@github.com/0xTec/Distiller",
+      git_branch: ENV['PROJ_SCHEME'],
+      git_full_name: "onyxdistiller",
+      git_user_email: "distiller@onyxtech.site",
+      app_identifier: ENV['BASE_BUNDLE'],
+      profile_name: ENV['MAIN_TARGET'],
+      output_path: 'fastlane/provision',
+      readonly: is_ci,
+      api_key: api_key
+    )
+  end
+  desc "Updating project Team ID and Provision Profiles"
+  lane :update_project do
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path: ENV['XCODE_PROJ'],
+      targets: ENV['MAIN_TARGET'],
+      team_id: ENV["TEAM_ID"],
+      bundle_identifier: ENV['BASE_BUNDLE'],
+      code_sign_identity: "Apple Distribution",
+      profile_name: ENV["MAIN_TARGET"]
+    )
+  end
+  desc "Build App without bitcode"
+  lane :build do
+    build_app(
+      scheme: ENV['PROJ_SCHEME'],
+      project: ENV['XCODE_PROJ'],
+      include_bitcode: false,
+      include_symbols: false,
+      export_method: "app-store",
+      configuration: "Release",
+      codesigning_identity: "Apple Distribution",
+      export_options: {
+        provisioningProfiles: {
+          ENV['BASE_BUNDLE'] => ENV['MAIN_TARGET']
+        }
+      }
+    )
+  end
+
+
+
+  desc "Upload app preview videos for all localizations with videos (sequential)"
+  lane :upload_videos_all do
+    require_relative 'upload_app_preview.rb'
+    
+    UI.message "🎬 Завантаження app preview відео для всіх геолокацій (послідовно)..."
+    
+    begin
+      results = upload_all_localizations(
+        bundle_id: ENV['BASE_BUNDLE'],
+        screenshots_path: 'screenshots'
+      )
+      
+      # Перевіряємо чи функція повернула результат
+      if results.nil?
+        UI.error "❌ Завантаження відео не вдалося - перевірте налаштування"
+        UI.important "💡 Можливі проблеми:"
+        UI.important "   • AuthKey.p8 відсутній або неправильний шлях"
+        UI.important "   • Неправильні API credentials"
+        UI.important "   • Проблеми з мережею"
+        return
+      end
+      
+      # Перевіряємо структуру результатів
+      unless results.is_a?(Hash) && results.key?(:success)
+        UI.error "❌ Неочікуваний формат результатів завантаження"
+        return
+      end
+      
+      # Перевіряємо чи є критична помилка
+      if results[:error]
+        UI.error "❌ Критична помилка: #{results[:error]}"
+        UI.important "💡 Завантаження відео пропущено через проблеми з налаштуваннями"
+        return
+      end
+      
+      if results[:success] && results[:success].any?
+        UI.success "✅ Відео завантажено для геолокацій: #{results[:success].join(', ')}"
+      end
+      
+      if results[:failed] && results[:failed].any?
+        UI.error "❌ Помилки завантаження для: #{results[:failed].join(', ')}"
+      end
+      
+      if results[:skipped] && results[:skipped].any?
+        UI.message "⏭️ Пропущено (без відео): #{results[:skipped].join(', ')}"
+      end
+      
+      # Якщо немає успішних завантажень, але є помилки - показуємо warning
+      if results[:failed] && results[:failed].any? && 
+         (!results[:success] || results[:success].empty?)
+        UI.important "⚠️ Всі спроби завантаження відео не вдалися"
+      end
+      
+    rescue => e
+      UI.error "❌ Критична помилка завантаження відео: #{e.message}"
+      UI.important "💡 Завантаження відео пропущено, але збірка продовжується..."
+      # НЕ викидаємо помилку, щоб не зупиняти весь процес збірки
+    end
+  end
+
+  desc "Upload app preview videos for all localizations with videos (parallel)"
+  lane :upload_videos_parallel do
+    require_relative 'upload_app_preview.rb'
+    
+    UI.message "🎬 Паралельне завантаження app preview відео для всіх геолокацій..."
+    
+    begin
+      # Кількість потоків можна налаштувати через змінну середовища
+      max_threads = ENV['UPLOAD_THREADS']&.to_i || 4
+      
+      results = upload_all_localizations_parallel(
+        bundle_id: ENV['BASE_BUNDLE'],
+        screenshots_path: 'screenshots',
+        max_threads: max_threads
+      )
+      
+      # Перевіряємо чи функція повернула результат
+      if results.nil?
+        UI.error "❌ Завантаження відео не вдалося - перевірте налаштування"
+        UI.important "💡 Можливі проблеми:"
+        UI.important "   • AuthKey.p8 відсутній або неправильний шлях"
+        UI.important "   • Неправильні API credentials"
+        UI.important "   • Проблеми з мережею"
+        return
+      end
+      
+      # Перевіряємо структуру результатів
+      unless results.is_a?(Hash) && results.key?(:success)
+        UI.error "❌ Неочікуваний формат результатів завантаження"
+        return
+      end
+      
+      # Перевіряємо чи є критична помилка
+      if results[:error]
+        UI.error "❌ Критична помилка: #{results[:error]}"
+        UI.important "💡 Завантаження відео пропущено через проблеми з налаштуваннями"
+        return
+      end
+      
+      if results[:success] && results[:success].any?
+        UI.success "✅ Відео завантажено для геолокацій: #{results[:success].join(', ')}"
+      end
+      
+      if results[:failed] && results[:failed].any?
+        UI.error "❌ Помилки завантаження для: #{results[:failed].join(', ')}"
+      end
+      
+      if results[:skipped] && results[:skipped].any?
+        UI.message "⏭️ Пропущено (без відео): #{results[:skipped].join(', ')}"
+      end
+      
+      # Якщо немає успішних завантажень, але є помилки - показуємо warning
+      if results[:failed] && results[:failed].any? && 
+         (!results[:success] || results[:success].empty?)
+        UI.important "⚠️ Всі спроби завантаження відео не вдалися"
+      end
+      
+    rescue => e
+      UI.error "❌ Критична помилка завантаження відео: #{e.message}"
+      UI.important "💡 Завантаження відео пропущено, але збірка продовжується..."
+      # НЕ викидаємо помилку, щоб не зупиняти весь процес збірки
+    end
+  end
+
+  desc "Upload metadata, screenshots and build to App Store Connect, then submit for review"
+  lane :submit_build do
+    deliver(
+      skip_metadata: true,
+      skip_screenshots: true,
+      skip_binary_upload: false,
+      screenshots_path: 'fastlane/screenshots',
+      metadata_path: "fastlane/metadata",
+      app_rating_config_path: "fastlane/metadata/ratings_config.json",
+      submission_information: {
+        export_compliance_available_on_french_store: false,
+        export_compliance_contains_proprietary_cryptography: false,
+        export_compliance_contains_third_party_cryptography: false,
+        export_compliance_is_exempt: false,
+        export_compliance_uses_encryption: false,
+        export_compliance_app_type: nil,
+        export_compliance_encryption_updated: false,
+        export_compliance_compliance_required: false,
+        export_compliance_platform: "ios",
+        content_rights_contains_third_party_content: false,
+        content_rights_has_rights: false,
+        add_id_info_limits_tracking: false,
+        add_id_info_serves_ads: false,
+        add_id_info_tracks_action: false,
+        add_id_info_tracks_install: false,
+        add_id_info_uses_idfa: true,
+      },
+      reject_if_possible: false,
+      overwrite_screenshots: true,
+      run_precheck_before_submit: true,
+      precheck_include_in_app_purchases: false,
+      submit_for_review: false, #temporary
+      automatic_release: true,
+      precheck_default_rule_level: ":warn", #:error
+      force: true
+    )
+  end
+  desc "Build, sign and upload a new build to the App Store."
+  desc "This will do the following:"
+  desc ""
+  desc "- Create new screenshots and store them in `./fastlane/screenshots`"
+  desc "- Collect the app metadata from `./fastlane/metadata`"
+  desc "- Upload screenshots + app metadata"
+  desc "- Build, sign and upload the app"
+  desc "Build, sign and upload a new build to the App Store with parallel video upload"
+  lane :appstore_submit do
+    setup_ci if is_ci
+    remove_certs unless is_ci
+    manage_provision
+    update_project
+    build
+    submit_build
+    # upload_videos_parallel
+  end
+end

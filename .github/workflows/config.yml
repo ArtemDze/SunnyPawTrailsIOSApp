@@ -1,0 +1,44 @@
+name: App Store Submit
+on:
+  push:
+    branches:
+      - appstore
+  workflow_dispatch:
+
+jobs:
+  appstore_submit:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      FL_OUTPUT_DIR: output
+      FASTLANE_LANE: appstore_submit
+      FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: 120
+      FASTLANE_XCODEBUILD_SETTINGS_RETRIES: 6
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Verify Xcode
+        run: xcodebuild -version
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+
+      - name: Run Fastlane
+        run: bundle exec fastlane $FASTLANE_LANE
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: output-artifacts
+          path: output
+          if-no-files-found: ignore
