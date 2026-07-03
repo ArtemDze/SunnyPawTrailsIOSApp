@@ -32,22 +32,6 @@ jobs:
           ruby-version: '3.3'
           bundler-cache: true
 
-      - name: Load environment variables
-        run: |
-          while IFS= read -r line || [ -n "$line" ]; do
-            line="${line%%#*}"
-            line="${line#"${line%%[![:space:]]*}"}"
-            line="${line%"${line##*[![:space:]]}"}"
-            [ -z "$line" ] && continue
-            key="${line%%=*}"
-            key="${key%"${key##*[![:space:]]}"}"
-            key="${key#"${key%%[![:space:]]*}"}"
-            value="${line#*=}"
-            value="${value#"${value%%[![:space:]]*}"}"
-            value="${value%"${value##*[![:space:]]}"}"
-            echo "${key}=${value}" >> "$GITHUB_ENV"
-          done < .env
-
       - name: Run Fastlane
         run: bundle exec fastlane $FASTLANE_LANE
 
